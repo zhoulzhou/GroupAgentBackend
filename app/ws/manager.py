@@ -1,5 +1,6 @@
 """WebSocket 连接池管理器"""
 import asyncio
+import json
 
 from fastapi import WebSocket
 from loguru import logger
@@ -31,28 +32,37 @@ class ConnectionManager:
 
     async def broadcast_to_group(self, group_id: str, message: dict | str) -> None:
         """向群组内所有连接广播消息"""
-        if group_id not in self._connections:
-            return
+        # 持锁拷贝连接列表快照后释放锁再发送，避免长时间持锁
+        async with self._lock:
+            connections = self._connections.get(group_id)
+            if not connections:
+                return
+            snapshot = set(connections)
 
-        import json
         if isinstance(message, dict):
             message = json.dumps(message, ensure_ascii=False)
 
         dead_connections = set()
-        for ws in self._connections[group_id]:
+        for ws in snapshot:
             try:
                 await ws.send_text(message)
             except Exception:
                 dead_connections.add(ws)
 
-        for ws in dead_connections:
-            await self.disconnect(group_id, ws)
+        # 批量清理死连接：在持锁状态下一次性 difference_update
+        if dead_connections:
+            async with self._lock:
+                conns = self._connections.get(group_id)
+                if conns:
+                    conns.difference_update(dead_connections)
+                    if not conns:
+                        del self._connections[group_id]
 
-    def get_group_count(self, group_id: str) -> int:
+    async def get_group_count(self, group_id: str) -> int:
         """获取群组在线连接数"""
-        if group_id in self._connections:
-            return len(self._connections[group_id])
-        return 0
+        async with self._lock:
+            connections = self._connections.get(group_id)
+            return len(connections) if connections else 0
 
 
 manager = ConnectionManager()

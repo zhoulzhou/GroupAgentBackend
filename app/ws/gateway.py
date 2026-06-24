@@ -13,6 +13,9 @@ from app.utils.redis_client import subscribe
 
 ws_router = APIRouter()
 
+# 保存 listener_task 强引用，防止被 GC 回收
+_listener_tasks: set[asyncio.Task] = set()
+
 
 @ws_router.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
@@ -25,10 +28,8 @@ async def websocket_chat(websocket: WebSocket):
         await websocket.close(code=4001, reason="缺少 token 或 group_id 参数")
         return
 
-    if token.startswith("Bearer+"):
-        token = token[7:]
-    elif token.startswith("Bearer "):
-        token = token[7:]
+    # 标准方式处理 token 前缀
+    token = token.removeprefix("Bearer+").removeprefix("Bearer ").strip()
 
     try:
         payload = verify_token(token)
@@ -47,14 +48,23 @@ async def websocket_chat(websocket: WebSocket):
     logger.info(f"WS 连接建立: user={user_info['username']}, group={group_id}")
 
     async def redis_listener():
-        """监听 Redis 频道并广播到本地 WebSocket 连接"""
-        try:
-            async for msg in subscribe(f"im_group_broadcast:{group_id}"):
-                await manager.broadcast_to_group(group_id, msg)
-        except Exception as e:
-            logger.error(f"Redis 监听异常: {e}")
+        """监听 Redis 频道并广播到本地 WebSocket 连接（带重连）"""
+        max_retries = 3
+        for attempt in range(1, max_retries + 1):
+            try:
+                async for msg in subscribe(f"im_group_broadcast:{group_id}"):
+                    await manager.broadcast_to_group(group_id, msg)
+                break
+            except Exception as e:
+                logger.error(f"Redis 监听异常 (第 {attempt} 次): {e}")
+                if attempt < max_retries:
+                    await asyncio.sleep(5)
+                else:
+                    logger.error("Redis 监听重试次数已耗尽，停止监听")
 
     listener_task = asyncio.create_task(redis_listener())
+    _listener_tasks.add(listener_task)
+    listener_task.add_done_callback(_listener_tasks.discard)
 
     try:
         while True:

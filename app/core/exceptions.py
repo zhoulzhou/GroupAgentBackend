@@ -34,7 +34,7 @@ class RateLimitError(AppException):
         super().__init__(code=429, msg=msg, status_code=429)
 
 
-class ValidationError(AppException):
+class ParamValidationError(AppException):
     def __init__(self, msg: str = "参数校验错误"):
         super().__init__(code=10001, msg=msg, status_code=400)
 
@@ -67,17 +67,19 @@ class DiscussError(AppException):
 # 全局异常处理器
 async def app_exception_handler(request: Request, exc: AppException) -> JSONResponse:
     logger.warning(f"[{exc.code}] {exc.msg} | {request.method} {request.url.path}")
+    from app.core.response import ApiResp
     return JSONResponse(
         status_code=exc.status_code,
-        content={"code": exc.code, "msg": exc.msg, "data": None},
+        content=ApiResp.error(code=exc.code, msg=exc.msg).model_dump(),
     )
 
 
 async def general_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.error(f"未捕获异常 | {request.method} {request.url.path}: {exc}", exc_info=True)
+    from app.core.response import ApiResp
     return JSONResponse(
         status_code=500,
-        content={"code": 500, "msg": "服务器内部错误", "data": None},
+        content=ApiResp.error(code=500, msg="服务器内部错误").model_dump(),
     )
 
 

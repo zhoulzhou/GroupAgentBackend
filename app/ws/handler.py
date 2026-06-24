@@ -1,5 +1,6 @@
 """WebSocket 消息处理分发"""
 import json
+import re
 
 from fastapi import WebSocket
 from loguru import logger
@@ -39,24 +40,26 @@ async def _handle_send_chat(
     user_info: dict,
 ) -> None:
     """处理发送聊天消息"""
-    content = data.get("content", "")
+    content = str(data.get("content", "")).strip()
     attachments = data.get("attachments", [])
 
-    if not content.strip():
+    if not content:
         return
 
+    # 用正则精确匹配讨论命令
     is_discuss_command = False
     topic = ""
-    if content.startswith("开始讨论：") or content.startswith("开始讨论:"):
+    match = re.match(r"^开始讨论[：:]\s*(.+)$", content)
+    if match:
         is_discuss_command = True
-        topic = content.replace("开始讨论：", "").replace("开始讨论:", "").strip()
+        topic = match.group(1).strip()
 
     message = ChatMessageOut(
         msg_id="",
         group_id=group_id,
         sender=SenderInfo(
-            uid=user_info["uid"],
-            name=user_info["username"],
+            uid=user_info.get("uid"),
+            name=user_info.get("username"),
             type="human",
         ),
         content=content,

@@ -1,6 +1,8 @@
 """Agent 调度引擎主进程 - 独立异步进程，管理研讨完整生命周期"""
 import asyncio
 import time
+
+import httpx
 from loguru import logger
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 
@@ -14,13 +16,16 @@ from app.utils.redis_client import init_redis, close_redis, publish, pop_discuss
 from app.agent_runtime.agent_base import AgentBase
 from app.agent_runtime.llm_adapter import LLMAdapter
 
+# 保存运行中的研讨任务强引用，防止被 GC 回收
+_running_tasks: set[asyncio.Task] = set()
+
 
 async def _call_llm_with_retry(adapter: LLMAdapter, system_prompt: str, messages: list) -> dict:
-    """带指数退避重试的 LLM 调用"""
+    """带指数退避重试的 LLM 调用（仅重试网络/超时异常）"""
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=30),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception_type((httpx.TimeoutException, httpx.HTTPStatusError, ConnectionError)),
         reraise=True,
     )
     async def _call():
@@ -89,7 +94,6 @@ async def broadcast_agent_message(group_id: str, agent_config: dict, content: st
 
     return message
 
-
 async def run_discuss(group_id: str, topic: str) -> None:
     """执行研讨流程"""
     logger.info(f"研讨开始: group={group_id}, topic={topic}")
@@ -98,6 +102,9 @@ async def run_discuss(group_id: str, topic: str) -> None:
     if await is_running(group_id):
         logger.warning(f"群组 {group_id} 正在研讨中，忽略重复任务")
         return
+
+    # 记录研讨开始时间
+    start_time = int(time.time() * 1000)
 
     # 获取启用的 Agent 列表
     from app.services.agent_service import get_group_bindings
@@ -142,8 +149,8 @@ async def run_discuss(group_id: str, topic: str) -> None:
                 # 获取发言锁
                 await broadcast_discuss_notice(group_id, "running", agent_cfg["name"], round_num)
 
-                acquired = await acquire_speak_lock(group_id, lock_timeout)
-                if not acquired:
+                lock_value = await acquire_speak_lock(group_id, lock_timeout)
+                if not lock_value:
                     logger.warning(f"获取发言锁超时: group={group_id}, agent={agent_cfg['name']}")
                     continue
 
@@ -173,7 +180,7 @@ async def run_discuss(group_id: str, topic: str) -> None:
                         messages=history_messages,
                     )
 
-                    content = result["content"]
+                    content = result.get("content", "")
                     logger.info(f"Agent [{agent_cfg['name']}] 发言: {content[:100]}...")
 
                     # 广播发言
@@ -186,15 +193,14 @@ async def run_discuss(group_id: str, topic: str) -> None:
                     logger.error(f"Agent [{agent_cfg['name']}] 发言失败: {e}")
                     continue
                 finally:
-                    await release_speak_lock(group_id)
-
+                    await release_speak_lock(group_id, lock_value)
         # 最后汇总
         await broadcast_discuss_notice(group_id, "running", "汇总中", max_rounds + 1)
 
         if agent_configs:
             last_agent = agent_configs[-1]
-            acquired = await acquire_speak_lock(group_id, lock_timeout)
-            if acquired:
+            lock_value = await acquire_speak_lock(group_id, lock_timeout)
+            if lock_value:
                 try:
                     context = await get_discuss_context(group_id)
                     history_messages = []
@@ -207,7 +213,11 @@ async def run_discuss(group_id: str, topic: str) -> None:
                             "content": f"[{name}]: {content}" if role == "assistant" else content,
                         })
 
-                    summary_prompt = f"{last_agent['system_prompt']}\n\n请基于以上讨论，生成一份全面的讨论总结，汇总各方观点并给出最终结论。"
+                    # 使用专门的汇总模板，不拼接 system_prompt
+                    context_text = "\n".join(
+                        f"[{ctx.get('name', '')}]: {ctx.get('content', '')}" for ctx in context
+                    )
+                    summary_prompt = f"请基于以下讨论内容生成一份简洁的研讨总结，提炼关键观点和结论：\n\n{context_text}"
 
                     adapter = LLMAdapter(
                         model_provider=last_agent["llm_provider"],
@@ -221,16 +231,16 @@ async def run_discuss(group_id: str, topic: str) -> None:
                         messages=history_messages,
                     )
 
-                    summary = result["content"]
+                    summary = result.get("content", "")
                     await broadcast_agent_message(group_id, last_agent, f"【讨论总结】\n\n{summary}")
 
                     # 归档记录
-                    await save_discuss_record(group_id, topic, agent_configs, summary)
+                    await save_discuss_record(group_id, topic, agent_configs, summary, start_time)
 
                 except Exception as e:
                     logger.error(f"汇总失败: {e}")
                 finally:
-                    await release_speak_lock(group_id)
+                    await release_speak_lock(group_id, lock_value)
 
     finally:
         # 设置状态为 FINISHED
@@ -240,7 +250,7 @@ async def run_discuss(group_id: str, topic: str) -> None:
         logger.info(f"研讨结束: group={group_id}")
 
 
-async def save_discuss_record(group_id: str, topic: str, agent_configs: list[dict], summary: str) -> None:
+async def save_discuss_record(group_id: str, topic: str, agent_configs: list[dict], summary: str, start_time: int) -> None:
     """保存研讨归档记录"""
     import uuid
     import time as time_mod
@@ -263,7 +273,7 @@ async def save_discuss_record(group_id: str, topic: str, agent_configs: list[dic
             agent_list=agent_list,
             full_chat=context,
             summary=summary,
-            start_time=now,
+            start_time=start_time,
             end_time=now,
         )
         db.add(record)
@@ -290,7 +300,9 @@ async def main():
                 logger.info(f"收到研讨任务: group={group_id}, topic={topic}")
 
                 # 在独立 task 中执行研讨，不阻塞主循环
-                asyncio.create_task(run_discuss(group_id, topic))
+                discuss_task = asyncio.create_task(run_discuss(group_id, topic))
+                _running_tasks.add(discuss_task)
+                discuss_task.add_done_callback(_running_tasks.discard)
 
     except asyncio.CancelledError:
         logger.info("调度引擎收到取消信号")

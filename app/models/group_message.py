@@ -2,7 +2,7 @@
 import time
 import uuid
 
-from sqlalchemy import String, Boolean, BigInteger, Text, JSON
+from sqlalchemy import String, Boolean, BigInteger, Text, JSON, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -10,12 +10,19 @@ from app.models.base import Base
 
 class GroupMessage(Base):
     __tablename__ = "groupagent_group_message"
+    __table_args__ = (
+        Index("ix_group_msg_group_time", "group_id", "timestamp"),
+    )
 
     msg_id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=lambda: str(uuid.uuid4())
     )
-    group_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
-    sender_uid: Mapped[str] = mapped_column(String(36), nullable=False)
+    group_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("groupagent_group.group_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sender_uid: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("groupagent_user.uid", ondelete="SET NULL"), nullable=True
+    )
     sender_name: Mapped[str] = mapped_column(String(100), nullable=False)
     sender_type: Mapped[str] = mapped_column(String(20), nullable=False)  # human / agent
     sender_agent_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

@@ -12,11 +12,11 @@ class ApiResp(BaseModel, Generic[T]):
     data: Optional[T] = None
 
     @classmethod
-    def success(cls, data: Any = None, msg: str = "success") -> "ApiResp":
+    def success(cls, data: Any = None, msg: str = "success") -> "ApiResp[T]":
         return cls(code=0, msg=msg, data=data)
 
     @classmethod
-    def error(cls, code: int, msg: str, data: Any = None) -> "ApiResp":
+    def error(cls, code: int, msg: str, data: Any = None) -> "ApiResp[T]":
         return cls(code=code, msg=msg, data=data)
 
 

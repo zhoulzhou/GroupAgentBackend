@@ -8,10 +8,11 @@ class DiscussRecordOut(BaseModel):
     group_id: str
     topic: str
     agent_list: list[str] = []
-    full_chat: list = []
+    full_chat: list[dict] = []
     summary: str = ""
     start_time: int = 0
     end_time: int = 0
+    create_time: int = 0
 
     class Config:
         from_attributes = True

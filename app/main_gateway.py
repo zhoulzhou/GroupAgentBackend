@@ -1,16 +1,20 @@
-﻿﻿"""GroupAgent IM 网关服务 - FastAPI 主入口"""
+"""GroupAgent IM 网关服务 - FastAPI 主入口"""
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError, StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from loguru import logger
-from slowapi import _rate_limit_exceeded_handler
+from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
 
 from app.config import settings
 from app.core.exceptions import register_exception_handlers
+from app.core.response import ApiResp
 
 # 配置 loguru
 logger.remove()
@@ -43,22 +47,39 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # CORS 中间件
+    # CORS 中间件：当 origins 包含 "*" 时不允许 credentials
+    has_wildcard = "*" in settings.CORS_ORIGINS
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
-        allow_credentials=True,
+        allow_credentials=not has_wildcard,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
     # 限流中间件
-    app.state.limiter = None  # limiter will be set via SlowAPIMiddleware
+    limiter = Limiter(key_func=get_remote_address)
+    app.state.limiter = limiter
     app.add_middleware(SlowAPIMiddleware)
 
     # 注册异常处理器
     register_exception_handlers(app)
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    # 统一 FastAPI 内置异常返回格式
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        return JSONResponse(
+            status_code=422,
+            content=ApiResp.error(code=422, msg="参数校验失败", data=exc.errors()).model_dump(),
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=ApiResp.error(code=exc.status_code, msg=str(exc.detail)).model_dump(),
+        )
 
     # 注册路由（延迟导入）
     from app.api.router import api_router

@@ -2,7 +2,7 @@
 import time
 import uuid
 
-from sqlalchemy import String, Boolean, BigInteger, Text
+from sqlalchemy import String, Boolean, BigInteger, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -21,7 +21,10 @@ class AgentConfig(Base):
     llm_model: Mapped[str] = mapped_column(String(100), nullable=False)
     llm_api_key: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     enable_web_search: Mapped[bool] = mapped_column(Boolean, default=False)
-    status: Mapped[bool] = mapped_column(Boolean, default=True)  # True启用 False停用
+    status: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))  # True启用 False停用
     create_time: Mapped[int] = mapped_column(
+        BigInteger, default=lambda: int(time.time() * 1000)
+    )
+    update_time: Mapped[int] = mapped_column(
         BigInteger, default=lambda: int(time.time() * 1000)
     )

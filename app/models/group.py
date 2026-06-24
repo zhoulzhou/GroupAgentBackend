@@ -2,7 +2,7 @@
 import time
 import uuid
 
-from sqlalchemy import String, BigInteger, Text
+from sqlalchemy import String, BigInteger, Text, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -19,4 +19,9 @@ class Group(Base):
     create_time: Mapped[int] = mapped_column(
         BigInteger, default=lambda: int(time.time() * 1000)
     )
-    owner_uid: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    update_time: Mapped[int] = mapped_column(
+        BigInteger, default=lambda: int(time.time() * 1000)
+    )
+    owner_uid: Mapped[str] = mapped_column(
+        String(36), ForeignKey("groupagent_user.uid", ondelete="CASCADE"), nullable=False, index=True
+    )

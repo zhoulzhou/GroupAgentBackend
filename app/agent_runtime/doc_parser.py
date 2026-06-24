@@ -1,9 +1,14 @@
 """PDF 文档解析工具"""
+import asyncio
 from io import BytesIO
 
 import httpx
 import pdfplumber
 from loguru import logger
+
+
+# 文件大小限制：50MB
+MAX_PDF_SIZE: int = 50 * 1024 * 1024
 
 
 class DocParser:
@@ -23,7 +28,15 @@ class DocParser:
             async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.get(url)
                 response.raise_for_status()
-                return self._extract_text(response.content)
+
+                # 文件大小限制检查
+                content_length = int(response.headers.get("Content-Length", 0))
+                if content_length > MAX_PDF_SIZE:
+                    logger.error(f"PDF 文件过大（{content_length} 字节），超过 50MB 限制: url={url}")
+                    return ""
+
+                # 通过 asyncio.to_thread 包装同步解析逻辑，避免阻塞事件循环
+                return await asyncio.to_thread(self._extract_text, response.content)
 
         except Exception as e:
             logger.error(f"PDF 解析失败: url={url}, error={e}")

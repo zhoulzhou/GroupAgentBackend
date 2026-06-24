@@ -36,7 +36,7 @@ async def seed_users() -> str:
         db.add(admin)
         await db.commit()
         await db.refresh(admin)
-        logger.info("已创建默认管理员用户: admin / admin123")
+        logger.info("默认管理员用户已创建")
         return admin.uid
 
 
@@ -51,7 +51,7 @@ async def seed_agents() -> list[str]:
                             "请用专业、清晰的语言表达你的观点，并善于提出有建设性的问题。",
             "llm_provider": "deepseek",
             "llm_model": "deepseek-chat",
-            "llm_api_key": "",
+            "llm_api_key": os.getenv("DEMO_LLM_API_KEY", ""),
             "enable_web_search": True,
         },
         {
@@ -62,7 +62,7 @@ async def seed_agents() -> list[str]:
                             "请用专业的技术语言，给出具体的技术建议和实现路径。",
             "llm_provider": "deepseek",
             "llm_model": "deepseek-chat",
-            "llm_api_key": "",
+            "llm_api_key": os.getenv("DEMO_LLM_API_KEY", ""),
             "enable_web_search": True,
         },
         {
@@ -73,12 +73,13 @@ async def seed_agents() -> list[str]:
                             "请用数据驱动的思维方式，给出有数据支撑的观点和建议。",
             "llm_provider": "deepseek",
             "llm_model": "deepseek-chat",
-            "llm_api_key": "",
+            "llm_api_key": os.getenv("DEMO_LLM_API_KEY", ""),
             "enable_web_search": True,
         },
     ]
 
     agent_ids = []
+    new_agents = []
     async with async_session_factory() as db:
         for agent_data in sample_agents:
             result = await db.execute(
@@ -93,10 +94,16 @@ async def seed_agents() -> list[str]:
 
             agent = AgentConfig(**agent_data)
             db.add(agent)
-            await db.commit()
+            new_agents.append(agent)
+
+        # 统一提交（单事务批量提交）
+        await db.commit()
+
+        # 刷新新创建的 Agent 以获取 agent_id
+        for agent in new_agents:
             await db.refresh(agent)
-            logger.info(f"已创建 Agent: {agent.name} ({agent.agent_id})")
             agent_ids.append(agent.agent_id)
+            logger.info(f"已创建 Agent: {agent.name} ({agent.agent_id})")
 
     return agent_ids
 
@@ -156,7 +163,7 @@ async def main():
     await seed_group(admin_uid, agent_ids)
 
     logger.info("种子数据初始化完成！")
-    logger.info("默认管理员: admin / admin123")
+    logger.info("默认管理员用户已创建")
     logger.info(f"已创建 {len(agent_ids)} 个示例 Agent")
     logger.info("已创建默认群组，绑定全部示例 Agent")
 

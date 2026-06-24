@@ -29,21 +29,27 @@ class WebSearchTool:
         Returns:
             格式化后的搜索结果文本
         """
-        # 检查缓存
-        cache_key = f"search_cache:{hashlib.md5(query.encode()).hexdigest()}"
+        # 确定搜索源
+        if self.serpapi_key:
+            source = "serpapi"
+        elif self.bing_key:
+            source = "bing"
+        else:
+            logger.warning("未配置搜索 API Key，跳过搜索")
+            return ""
+
+        # 检查缓存（缓存 key 加入搜索源标识）
+        cache_key = f"search_cache:{source}:{hashlib.md5(query.encode()).hexdigest()}"
         cached = await redis_get(cache_key)
         if cached:
             logger.info(f"搜索缓存命中: {query}")
             return cached
 
         try:
-            if self.serpapi_key:
+            if source == "serpapi":
                 results = await self._search_serpapi(query, num_results)
-            elif self.bing_key:
-                results = await self._search_bing(query, num_results)
             else:
-                logger.warning("未配置搜索 API Key，跳过搜索")
-                return ""
+                results = await self._search_bing(query, num_results)
 
             # 格式化结果
             formatted = self._format_results(query, results)
@@ -110,9 +116,9 @@ class WebSearchTool:
 
         lines = [f"搜索「{query}」的结果："]
         for i, r in enumerate(results, 1):
-            lines.append(f"{i}. {r['title']}")
-            lines.append(f"   {r['snippet']}")
-            lines.append(f"   链接: {r['link']}")
+            lines.append(f"{i}. {r.get('title', '')}")
+            lines.append(f"   {r.get('snippet', '')}")
+            lines.append(f"   链接: {r.get('link', '')}")
             lines.append("")
 
         return "\n".join(lines)

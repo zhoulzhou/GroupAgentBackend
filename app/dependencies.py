@@ -1,5 +1,5 @@
 """FastAPI 依赖注入"""
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Optional
 
 from fastapi import Depends, Header
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
@@ -15,6 +15,7 @@ engine = create_async_engine(
     pool_size=20,
     max_overflow=10,
     pool_pre_ping=True,
+    pool_recycle=3600,
 )
 
 async_session_factory = async_sessionmaker(
@@ -25,11 +26,10 @@ async_session_factory = async_sessionmaker(
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """获取异步数据库 Session"""
+    """获取异步数据库 Session（不自动 commit，由业务层显式控制）"""
     async with async_session_factory() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise
@@ -38,14 +38,14 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def get_current_user(
-    authorization: str = Header(None),
+    authorization: Optional[str] = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     """从 JWT Token 解析当前用户（依赖注入）"""
     if not authorization or not authorization.startswith("Bearer "):
         raise TokenInvalidError("未提供有效的认证 Token")
 
-    token = authorization.replace("Bearer ", "")
+    token = authorization.removeprefix("Bearer ").strip()
     from app.core.security import verify_token
     payload = verify_token(token)
 

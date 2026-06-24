@@ -9,9 +9,9 @@ class AgentConfigOut(BaseModel):
     name: str
     avatar: str | None = None
     system_prompt: str
-    llm_provider: str  # deepseek / claude / qwen / glm / doubao
+    llm_provider: Literal["deepseek", "claude", "qwen", "glm", "doubao"]
     llm_model: str
-    llm_api_key: str
+    has_api_key: bool = False
     enable_web_search: bool = False
     status: bool = True
     create_time: int
@@ -25,7 +25,7 @@ class AgentConfigCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     avatar: str | None = None
     system_prompt: str = ""
-    llm_provider: str = Field(..., min_length=1, max_length=50)
+    llm_provider: Literal["deepseek", "claude", "qwen", "glm", "doubao"] = Field(...)
     llm_model: str = Field(..., min_length=1, max_length=100)
     llm_api_key: str = ""
     enable_web_search: bool = False
@@ -37,7 +37,7 @@ class AgentConfigUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     avatar: str | None = None
     system_prompt: str | None = None
-    llm_provider: str | None = None
+    llm_provider: Literal["deepseek", "claude", "qwen", "glm", "doubao"] | None = None
     llm_model: str | None = None
     llm_api_key: str | None = None
     enable_web_search: bool | None = None

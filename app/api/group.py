@@ -1,4 +1,4 @@
-﻿﻿"""群组模块路由"""
+"""群组模块路由"""
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 

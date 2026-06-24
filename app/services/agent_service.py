@@ -1,19 +1,35 @@
 """Agent 配置业务逻辑层"""
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_config import AgentConfig
 from app.models.group_agent_bind import GroupAgentBind
 from app.schemas.agent import AgentConfigCreate, AgentConfigUpdate
-from app.core.exceptions import NotFoundError, ValidationError
+from app.core.exceptions import NotFoundError, ParamValidationError
 
 
-async def list_agents(db: AsyncSession) -> list[AgentConfig]:
-    """获取全部 Agent 配置"""
-    result = await db.execute(
-        select(AgentConfig).order_by(AgentConfig.create_time.desc())
+async def list_agents(db: AsyncSession, page: int = 1, page_size: int = 20) -> dict:
+    """获取全部 Agent 配置（分页）"""
+    count_result = await db.execute(
+        select(func.count(AgentConfig.agent_id))
     )
-    return list(result.scalars().all())
+    total = count_result.scalar() or 0
+
+    offset = (page - 1) * page_size
+    result = await db.execute(
+        select(AgentConfig)
+        .order_by(AgentConfig.create_time.desc())
+        .offset(offset)
+        .limit(page_size)
+    )
+    agents = list(result.scalars().all())
+
+    return {
+        "list": agents,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+    }
 
 
 async def create_agent(db: AsyncSession, data: AgentConfigCreate) -> AgentConfig:
@@ -73,12 +89,12 @@ async def delete_agent(db: AsyncSession, agent_id: str) -> None:
     if not agent:
         raise NotFoundError("Agent 不存在")
 
-    # 检查是否已绑定群组
+    # 检查是否已绑定群组（一个 Agent 可能绑定到多个群组，使用 first 而非 scalar_one_or_none）
     bind_result = await db.execute(
         select(GroupAgentBind).where(GroupAgentBind.agent_id == agent_id)
     )
-    if bind_result.scalar_one_or_none():
-        raise ValidationError("该 Agent 已绑定群组，请先解绑后再删除")
+    if bind_result.first():
+        raise ParamValidationError("该 Agent 已绑定群组，请先解绑后再删除")
 
     await db.delete(agent)
     await db.flush()
@@ -104,13 +120,18 @@ async def update_group_bindings(db: AsyncSession, group_id: str, agent_ids: list
     """更新群组绑定的 Agent 列表"""
     # 校验数量
     if len(agent_ids) < 1 or len(agent_ids) > 5:
-        raise ValidationError("绑定 Agent 数量必须在 1~5 之间")
+        raise ParamValidationError("绑定 Agent 数量必须在 1~5 之间")
 
-    # 校验所有 Agent 存在且启用
-    for aid in agent_ids:
-        agent = await get_agent_by_id(db, aid)
-        if not agent:
-            raise NotFoundError(f"Agent {aid} 不存在")
+    # 批量校验所有 Agent 存在且启用
+    result = await db.execute(
+        select(AgentConfig).where(AgentConfig.agent_id.in_(agent_ids))
+    )
+    agents = result.scalars().all()
+    if len(agents) != len(agent_ids):
+        raise NotFoundError("部分 Agent 不存在")
+    for agent in agents:
+        if not agent.status:
+            raise ParamValidationError(f"Agent {agent.agent_id} 未启用，无法绑定")
 
     # 删除旧绑定
     old_binds = await db.execute(

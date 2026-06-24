@@ -73,3 +73,21 @@ coverage.xml
 总需求.txt
 前后端通信字段定义及规范.txt
 后端实现.txt
+
+# Secrets
+*.pem
+*.key
+credentials*.json
+
+# Database
+*.sqlite3
+
+# Docker override
+docker-compose.override.yml
+
+# Ruff
+.ruff_cache/
+
+# Backup/Temp
+*.bak
+*.tmp

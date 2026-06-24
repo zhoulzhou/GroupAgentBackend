@@ -1,4 +1,4 @@
-﻿﻿"""总路由注册"""
+"""总路由注册"""
 from fastapi import APIRouter
 
 from app.api.upload import upload_router

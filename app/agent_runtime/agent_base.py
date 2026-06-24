@@ -1,8 +1,8 @@
 """Agent 基础执行单元 - 加载配置、构建上下文、调用 LLM"""
 from loguru import logger
+from urllib.parse import urlparse
 
 from app.agent_runtime.llm_adapter import LLMAdapter
-from app.agent_runtime.web_search import WebSearchTool
 from app.agent_runtime.doc_parser import DocParser
 
 
@@ -10,7 +10,6 @@ class AgentBase:
     """Agent 基础执行类"""
 
     def __init__(self):
-        self.search_tool = WebSearchTool()
         self.doc_parser = DocParser()
 
     async def execute(
@@ -31,7 +30,6 @@ class AgentBase:
                     "llm_provider": str,
                     "llm_model": str,
                     "llm_api_key": str,
-                    "enable_web_search": bool,
                 }
             context_messages: 对话上下文消息列表
                 [{"role": "user/assistant", "content": "..."}]
@@ -45,7 +43,6 @@ class AgentBase:
             system_prompt=agent_config["system_prompt"],
             context_messages=context_messages,
             attachments=attachments or [],
-            enable_web_search=agent_config.get("enable_web_search", False),
         )
 
         # 调用 LLM
@@ -67,7 +64,6 @@ class AgentBase:
         system_prompt: str,
         context_messages: list[dict],
         attachments: list[str],
-        enable_web_search: bool,
     ) -> list[dict]:
         """
         构建 LLM 对话上下文
@@ -76,7 +72,6 @@ class AgentBase:
             system_prompt: 系统人设 Prompt
             context_messages: 对话历史
             attachments: 附件列表
-            enable_web_search: 是否启用联网搜索
 
         Returns:
             构建后的消息列表
@@ -85,7 +80,7 @@ class AgentBase:
 
         # 处理附件（PDF 解析）
         for url in attachments:
-            if url.lower().endswith(".pdf"):
+            if urlparse(url).path.lower().endswith(".pdf"):
                 text = await self.doc_parser.parse_pdf_from_url(url)
                 if text:
                     messages.append({
